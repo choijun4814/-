@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "343768204582",
+    "project_id": "walkie-88cd3",
+    "storage_bucket": "walkie-88cd3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:343768204582:android:2250e60067c8f1030f2de7",
+        "android_client_info": {
+          "package_name": "com.walkie.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCPRIm6Rh8r1FT5cSz4BrJbxvhDwSBjF0M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
