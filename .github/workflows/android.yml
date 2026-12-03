@@ -13,6 +13,38 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Find Walkie project (folder or zip)
+        id: proj
+        run: |
+          # Walkie 프로젝트 폴더를 찾는 함수 (settings.gradle.kts + app/src/main/java/com/walkie)
+          find_proj() {
+            while IFS= read -r f; do
+              d=$(dirname "$f")
+              if [ -d "$d/app/src/main/java/com/walkie" ]; then (cd "$d" && pwd); return; fi
+            done < <(find "$1" -name settings.gradle.kts -not -path '*/.git/*' -not -path '*/node_modules/*')
+          }
+          DIR=$(find_proj .)
+          # 압축 파일(.zip)로 올린 경우: 가장 나중 이름(번호가 큰 것)의 zip을 풀어서 사용
+          if [ -z "$DIR" ]; then
+            ZIP=""
+            while IFS= read -r z; do
+              if unzip -l "$z" 2>/dev/null | grep -q "app/src/main/java/com/walkie"; then ZIP="$z"; fi
+            done < <(find . -name '*.zip' -not -path './.git/*' | sort -V)
+            if [ -n "$ZIP" ]; then
+              echo "압축 파일 사용: $ZIP"
+              mkdir -p "$RUNNER_TEMP/walkie-src"
+              unzip -q -o "$ZIP" -d "$RUNNER_TEMP/walkie-src"
+              DIR=$(find_proj "$RUNNER_TEMP/walkie-src")
+            fi
+          fi
+          if [ -z "$DIR" ]; then
+            echo "::error::Walkie 프로젝트(settings.gradle.kts, app 폴더)를 찾지 못했어요. 압축 파일(.zip) 또는 압축을 푼 파일 전체를 저장소에 올렸는지 확인하세요."
+            echo "--- 저장소에 있는 파일 ---"
+            find . -path ./.git -prune -o -type f -print | head -50
+            exit 1
+          fi
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Project folder: $DIR"
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -23,10 +55,11 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build debug APK
+        working-directory: ${{ steps.proj.outputs.dir }}
         run: gradle --no-daemon :app:assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Walkie-v1.2.${{ github.run_number }}-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
