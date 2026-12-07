@@ -122,5 +122,5 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rel"
           cp "$APK" "$RUNNER_TEMP/rel/Walkie.apk"
           echo "{\"code\":$((40000000 + ${{ github.run_number }})),\"name\":\"1.12.${{ github.run_number }}\"}" > "$RUNNER_TEMP/rel/version.json"
-          gh release delete latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create latest "$RUNNER_TEMP/rel/Walkie.apk" "$RUNNER_TEMP/rel/version.json" --repo "$GITHUB_REPOSITORY" --title "Walkie 1.12.${{ github.run_number }}" --notes "$(cat "$RUNNER_TEMP/rel/version.json")" --latest
+          # 저장소에 '릴리스 불변(immutable)'이 켜져 있어도 되도록 매번 새 태그(v1.12.N)로 만들고, 앱은 releases/latest 로 최신을 찾음
+          gh release create "v1.12.${{ github.run_number }}" "$RUNNER_TEMP/rel/Walkie.apk" "$RUNNER_TEMP/rel/version.json" --repo "$GITHUB_REPOSITORY" --title "Walkie 1.12.${{ github.run_number }}" --notes "$(cat "$RUNNER_TEMP/rel/version.json")" --latest
