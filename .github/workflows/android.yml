@@ -5,22 +5,20 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     env:
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Find Walkie project (folder or zip)
         id: proj
         run: |
-          # Walkie 프로젝트 폴더 찾기 (settings.gradle.kts + app/src/main/java/com/walkie)
+          # Walkie 프로젝트 폴더를 찾는 함수 (settings.gradle.kts + app/src/main/java/com/walkie)
           find_proj() {
             while IFS= read -r f; do
               d=$(dirname "$f")
@@ -28,67 +26,101 @@ jobs:
             done < <(find "$1" -name settings.gradle.kts -not -path '*/.git/*' -not -path '*/node_modules/*')
           }
           DIR=$(find_proj .)
-          # zip으로 올라온 경우: 이름 순서(번호가 큰 것)가 가장 나중인 zip을 풀어서 사용
+          # 압축 파일(.zip)로 올린 경우: 이름이 가장 나중인(번호가 큰) zip을 풀어서 사용
+          # zip 안에 또 zip이 들어 있어도(예: --main.zip 안의 Walkie-v1.1.zip) 찾아서 사용
           if [ -z "$DIR" ]; then
-            ZIP=""
-            while IFS= read -r z; do
-              if unzip -l "$z" 2>/dev/null | grep -q "app/src/main/java/com/walkie"; then ZIP="$z"; fi
-            done < <(find . -name '*.zip' -not -path './.git/*' | sort -V)
-            if [ -n "$ZIP" ]; then
-              echo "Using zip: $ZIP"
-              mkdir -p "$RUNNER_TEMP/walkie-src"
-              unzip -q -o "$ZIP" -d "$RUNNER_TEMP/walkie-src"
-              DIR=$(find_proj "$RUNNER_TEMP/walkie-src")
-            fi
+            mkdir -p "$RUNNER_TEMP/walkie-src"
+            python3 - "$RUNNER_TEMP/walkie-src" <<'PY'
+          import io, os, re, sys, zipfile
+          dest = sys.argv[1]
+          KEY = 'app/src/main/java/com/walkie'
+          def nkey(p): return [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', p)]
+          def norm(n): return n.replace('\\', '/')
+          found = []
+          def scan(zf, label, depth):
+              names = [norm(n) for n in zf.namelist()]
+              ok = any(KEY in n for n in names)
+              print('zip 확인: %s (파일 %d개) 프로젝트 포함: %s' % (label, len(names), ok))
+              if ok:
+                  found.append((label, zf))
+              elif depth < 2:
+                  inner = sorted([i for i in zf.infolist() if norm(i.filename).lower().endswith('.zip')], key=lambda i: nkey(norm(i.filename)))
+                  for i in inner:
+                      try:
+                          scan(zipfile.ZipFile(io.BytesIO(zf.read(i))), label + ' > ' + norm(i.filename), depth + 1)
+                      except Exception as e:
+                          print('안쪽 zip 열기 실패: %s: %s' % (i.filename, e))
+                  if not inner:
+                      print('  처음 파일들:', names[:8])
+          zips = []
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d != '.git']
+              zips += [os.path.join(root, f) for f in files if f.lower().endswith('.zip')]
+          for z in sorted(zips, key=nkey):
+              try:
+                  scan(zipfile.ZipFile(z), z, 0)
+              except Exception as e:
+                  print('zip 열기 실패: %s (%d bytes): %s' % (z, os.path.getsize(z), e))
+          if found:
+              label, zf = found[-1]
+              print('압축 파일 사용:', label)
+              base = os.path.realpath(dest)
+              for info in zf.infolist():
+                  name = norm(info.filename)
+                  out = os.path.realpath(os.path.join(dest, name))
+                  if out != base and not out.startswith(base + os.sep):
+                      continue
+                  if name.endswith('/'):
+                      os.makedirs(out, exist_ok=True)
+                  else:
+                      os.makedirs(os.path.dirname(out), exist_ok=True)
+                      with zf.open(info) as src, open(out, 'wb') as dst:
+                          dst.write(src.read())
+          PY
+            DIR=$(find_proj "$RUNNER_TEMP/walkie-src")
           fi
           if [ -z "$DIR" ]; then
-            echo "::error::Walkie 프로젝트(settings.gradle.kts, app 폴더)를 찾지 못했습니다. zip 또는 압축 해제한 전체 파일을 올렸는지 확인하세요."
-            echo "--- files in repo ---"
+            echo "::error::Walkie 프로젝트(settings.gradle.kts, app 폴더)를 찾지 못했어요. 압축 파일(.zip) 또는 압축을 푼 파일 전체를 저장소에 올렸는지 확인하세요."
+            echo "--- 저장소에 있는 파일 ---"
             find . -path ./.git -prune -o -type f -print | head -50
             exit 1
           fi
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-          echo "Project dir: $DIR"
-
+          echo "Project folder: $DIR"
       - name: Add google-services.json (push)
         run: |
           G=$(find . -name google-services.json -not -path './.git/*' | head -1)
           if [ -n "$G" ]; then
             cp -f "$G" "${{ steps.proj.outputs.dir }}/app/google-services.json" 2>/dev/null || true
-            echo "Push config applied: $G"
+            echo "푸시 설정 적용: $G"
           else
-            echo "No google-services.json - building without push"
+            echo "google-services.json 없음 - 푸시 없이 빌드"
           fi
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
       - name: Build debug APK
         working-directory: ${{ steps.proj.outputs.dir }}
         run: gradle --no-daemon :app:assembleDebug
-
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Walkie-v1.2.${{ github.run_number }}-apk
           path: ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
       - name: Publish release for in-app update
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK=$(ls "${{ steps.proj.outputs.dir }}"/app/build/outputs/apk/debug/*.apk | head -1)
-          cp "$APK" Walkie.apk
-          gh release create "v1.12.${{ github.run_number }}" Walkie.apk \
-            --title "Walkie 1.12.${{ github.run_number }}" \
-            --notes "자동 빌드 #${{ github.run_number }}" \
-            --target "${{ github.sha }}"
+          mkdir -p "$RUNNER_TEMP/rel"
+          cp "$APK" "$RUNNER_TEMP/rel/Walkie.apk"
+          echo "{\"code\":$((40000000 + ${{ github.run_number }})),\"name\":\"1.12.${{ github.run_number }}\"}" > "$RUNNER_TEMP/rel/version.json"
+          gh release delete latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+          gh release create latest "$RUNNER_TEMP/rel/Walkie.apk" "$RUNNER_TEMP/rel/version.json" --repo "$GITHUB_REPOSITORY" --title "Walkie 1.12.${{ github.run_number }}" --notes "$(cat "$RUNNER_TEMP/rel/version.json")" --latest
